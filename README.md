@@ -6,10 +6,11 @@ versão fora dele, rodando no GitHub + Vercel, custo zero.
 
 ## Stack
 
-HTML/CSS/JS puro + [Leaflet](https://leafletjs.com/) com tiles do
-OpenStreetMap (grátis, sem chave). Sem build: o que está no repo é o que
-vai ao ar. Escolhido em vez de React+Vite pelo menor custo de manutenção —
-o app é uma tela só com dados em JSON.
+HTML/CSS/JS puro + [Leaflet](https://leafletjs.com/) com tiles CARTO light
+(grátis, sem chave; fallback OpenStreetMap se os tiles falharem). Sem
+build: o que está no repo é o que vai ao ar. Escolhido em vez de
+React+Vite pelo menor custo de manutenção — o app é uma tela só com
+dados em JSON.
 
 ## Dados
 
@@ -24,6 +25,11 @@ o app é uma tela só com dados em JSON.
 
   O script exclui do JSON do site os imóveis `excluido` e o campo `contato`
   (o site é acessível por link; telefone de anunciante não fica público).
+  Ele também **espelha as fotos** em `fotos/<sheet_id>/<n>.webp`
+  (redimensionadas, máx. 1200px): a OLX bloqueia hotlink com 403 quando o
+  Referer é outro site, então foto externa não carrega no navegador do
+  visitante — por isso o site serve as fotos do próprio repo. Foto que
+  falhar no download sai da lista e aparece no relatório do script.
   Depois é só commitar e dar push — a Vercel republica sozinha.
 
 - Favoritos marcados no site ficam no `localStorage` do navegador

@@ -33,6 +33,49 @@ const esc = (v) =>
 const brl = (v) =>
   v == null ? null : "R$ " + Number(v).toLocaleString("pt-BR", { maximumFractionDigits: 0 });
 
+/* Fotos espelhadas no repo como WebP em base64 (fotos/<id>/<n>.txt):
+   a OLX bloqueia hotlink (403), então o site serve as próprias cópias.
+   O <img> nasce com data-foto; aqui buscamos o .txt e montamos o data URI.
+   Falha de busca/decode cai no fallback "Sem foto do anúncio". */
+const cacheFotos = new Map();
+function carregarFoto(img) {
+  const caminho = img.dataset.foto;
+  if (!caminho || img.dataset.carregando) return;
+  img.dataset.carregando = "1";
+  const falhar = () => {
+    const div = document.createElement("div");
+    div.className = img.dataset.fallback || "sem-foto";
+    div.textContent = "Sem foto do anúncio";
+    img.replaceWith(div);
+  };
+  const aplicar = (b64) => {
+    img.onerror = falhar;
+    img.src = "data:image/webp;base64," + b64;
+  };
+  if (cacheFotos.has(caminho)) { aplicar(cacheFotos.get(caminho)); return; }
+  fetch(caminho)
+    .then((r) => (r.ok ? r.text() : Promise.reject(new Error(r.status))))
+    .then((b64) => { cacheFotos.set(caminho, b64.trim()); aplicar(b64.trim()); })
+    .catch(falhar);
+}
+const observadorFotos = new IntersectionObserver((entradas) => {
+  for (const e of entradas) {
+    if (e.isIntersecting) {
+      observadorFotos.unobserve(e.target);
+      carregarFoto(e.target);
+    }
+  }
+}, { rootMargin: "300px" });
+new MutationObserver((mutacoes) => {
+  for (const m of mutacoes)
+    for (const no of m.addedNodes)
+      if (no.nodeType === 1) {
+        if (no.matches?.("img[data-foto]")) observadorFotos.observe(no);
+        no.querySelectorAll?.("img[data-foto]")
+          .forEach((img) => observadorFotos.observe(img));
+      }
+}).observe(document.documentElement, { childList: true, subtree: true });
+
 /* Água+luz: só confirma com texto explícito. Parcial = só água.
    "não inclusas" / "por fora" / "individuais" nunca vira selo. */
 function aguaLuz(p) {
@@ -99,8 +142,7 @@ function metaHtml(p) {
 function fotoHtml(p, classe) {
   const foto = (p.fotos || [])[0];
   if (!foto) return `<div class="sem-foto">Sem foto do anúncio</div>`;
-  return `<img class="${classe}" src="${esc(foto)}" alt="Foto do imóvel em ${esc(p.bairro)}" loading="lazy"
-    onerror="this.outerHTML='<div class=&quot;sem-foto&quot;>Sem foto do anúncio</div>'">`;
+  return `<img class="${classe}" data-foto="${esc(foto)}" data-fallback="sem-foto" alt="Foto do imóvel em ${esc(p.bairro)}">`;
 }
 
 function cardHtml(p) {
@@ -153,10 +195,30 @@ function initMapa() {
   L.control.zoom({ position: "topright" }).addTo(mapa);
   // atribuição no topo: embaixo ficaria atrás do carrossel
   L.control.attribution({ position: "topright", prefix: false }).addTo(mapa);
-  L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    maxZoom: 19,
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
-  }).addTo(mapa);
+  // CARTO light: gratuito sem chave, combina com o visual claro e carrega
+  // rápido; se os tiles falharem em sequência, cai pro OSM padrão.
+  const tiles = L.tileLayer(
+    "https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png", {
+      maxZoom: 19,
+      subdomains: "abcd",
+      attribution:
+        '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> ' +
+        '&copy; <a href="https://carto.com/attributions">CARTO</a>',
+    }).addTo(mapa);
+  let errosTile = 0;
+  tiles.on("tileerror", () => {
+    if (++errosTile === 6) {
+      mapa.removeLayer(tiles);
+      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+        maxZoom: 19,
+        attribution:
+          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
+      }).addTo(mapa);
+    }
+  });
+  window.addEventListener("resize", () => {
+    if (estado.view === "mapa") mapa.invalidateSize();
+  });
   camadaPinos = L.layerGroup().addTo(mapa);
   const w = estado.dados.work;
   if (w) {
@@ -245,8 +307,7 @@ function cardCarrosselHtml(p) {
     <button class="coracao ${salvo ? "salvo" : ""}" data-fav="${esc(p.sheet_id)}"
       aria-label="${salvo ? "Remover dos salvos" : "Salvar imóvel"}">${salvo ? "♥" : "♡"}</button>
     ${foto
-      ? `<img class="foto-mini" src="${esc(foto)}" alt="" loading="lazy" draggable="false"
-           onerror="this.outerHTML='<div class=&quot;sem-foto-mini&quot;>Sem foto do anúncio</div>'">`
+      ? `<img class="foto-mini" data-foto="${esc(foto)}" data-fallback="sem-foto-mini" alt="" draggable="false">`
       : '<div class="sem-foto-mini">Sem foto do anúncio</div>'}
     <div class="card-carrossel-corpo">
       <h3>${esc(p.bairro)} · ${esc(CIDADE_LABEL[p.cidade] || p.cidade)}</h3>
@@ -341,8 +402,7 @@ function renderDetalhe(p) {
   $("#detalhe").innerHTML = `
     <div class="detalhe-foto-wrap" id="detalhe-foto-wrap">
       ${fotoAtual
-        ? `<img class="detalhe-foto" src="${esc(fotoAtual)}" alt="Foto do imóvel em ${esc(p.bairro)}"
-             onerror="this.outerHTML='<div class=&quot;detalhe-sem-foto&quot;>Sem foto do anúncio</div>'">`
+        ? `<img class="detalhe-foto" data-foto="${esc(fotoAtual)}" data-fallback="detalhe-sem-foto" alt="Foto do imóvel em ${esc(p.bairro)}">`
         : '<div class="detalhe-sem-foto">Sem foto do anúncio</div>'}
       <button class="detalhe-btn detalhe-voltar" id="detalhe-voltar" aria-label="Voltar">←</button>
       <button class="detalhe-btn detalhe-coracao ${salvo ? "salvo" : ""}" data-fav="${esc(p.sheet_id)}"
