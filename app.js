@@ -122,7 +122,7 @@ function cardHtml(p) {
   </article>`;
 }
 
-function renderListas() {
+function renderListas(opcoes = {}) {
   const lista = filtrados();
   $("#lista").innerHTML = lista.map(cardHtml).join("");
   $("#lista-vazia").hidden = lista.length > 0;
@@ -132,15 +132,27 @@ function renderListas() {
   const total = estado.dados.properties.filter((p) => p.status !== "historico").length;
   $("#resumo").textContent =
     `${lista.length} de ${total} imóveis em aberto · Fortaleza e Maracanaú`;
+  // seleção precisa existir na lista atual; senão cai pro primeiro card
+  if (!lista.some((p) => p.sheet_id === estado.selecionadoId))
+    estado.selecionadoId = lista.length ? lista[0].sheet_id : null;
+  renderCarrossel(lista, opcoes);
   renderPinos(lista);
+  if (opcoes.reenquadrar && estado.view === "mapa") enquadrarMapa(lista);
 }
 
-/* ---------- mapa ---------- */
+/* ---------- mapa + carrossel ---------- */
 let mapa = null, camadaPinos = null;
+const marcadores = new Map(); // sheet_id -> L.marker
+let observadorCarrossel = null;
+let suprimirObserverAte = 0; // evita o observer brigar com rolagem programática
+let arrastouCarrossel = false;
 function initMapa() {
   if (mapa) return;
-  mapa = L.map("mapa", { zoomControl: false }).setView([-3.81, -38.55], 12);
+  mapa = L.map("mapa", { zoomControl: false, attributionControl: false })
+    .setView([-3.81, -38.55], 12);
   L.control.zoom({ position: "topright" }).addTo(mapa);
+  // atribuição no topo: embaixo ficaria atrás do carrossel
+  L.control.attribution({ position: "topright", prefix: false }).addTo(mapa);
   L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
     maxZoom: 19,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>',
@@ -156,49 +168,125 @@ function initMapa() {
 }
 
 function renderPinos(lista) {
-  if (!mapa) return;
-  camadaPinos.clearLayers();
-  const comLocal = lista.filter((p) => p.lat != null && p.lng != null);
-  for (const p of comLocal) {
-    const classes = ["pino"];
-    if (aguaLuz(p) === "completa") classes.push("agua-luz");
-    if (p.sheet_id === estado.selecionadoId) classes.push("selecionado");
-    const rotulo = p.aluguel != null ? brl(p.aluguel) : "R$ ?";
-    L.marker([p.lat, p.lng], {
-      icon: L.divIcon({
-        className: "",
-        html: `<div class="${classes.join(" ")}">${esc(rotulo)}</div>`,
-        iconSize: [0, 0],
-      }),
-    }).addTo(camadaPinos).on("click", () => selecionar(p.sheet_id));
-  }
-  const semLocal = lista.length - comLocal.length;
+  const semLocal = lista.filter((p) => p.lat == null || p.lng == null).length;
   const aviso = $("#mapa-aviso");
   aviso.hidden = semLocal === 0;
   if (semLocal > 0)
-    aviso.textContent = `${semLocal} imóvel(is) sem localização no mapa — veja na lista (Home).`;
+    aviso.textContent = `${semLocal} sem localização — nos cards e na lista.`;
+  if (!mapa) return;
+  camadaPinos.clearLayers();
+  marcadores.clear();
+  for (const p of lista) {
+    if (p.lat == null || p.lng == null) continue;
+    const classes = ["pino"];
+    if (aguaLuz(p) === "completa") classes.push("agua-luz");
+    if (p.sheet_id === estado.selecionadoId) classes.push("selecionado");
+    const rotulo = p.aluguel != null ? brl(p.aluguel) : "Consultar";
+    const marcador = L.marker([p.lat, p.lng], {
+      icon: L.divIcon({
+        className: "",
+        html: `<div class="${classes.join(" ")}" data-id="${esc(p.sheet_id)}">${esc(rotulo)}</div>`,
+        iconSize: [0, 0],
+      }),
+      zIndexOffset: p.sheet_id === estado.selecionadoId ? 900 : 0,
+    }).addTo(camadaPinos).on("click", () => {
+      selecionar(p.sheet_id);
+      rolarCarrosselAte(p.sheet_id);
+    });
+    marcadores.set(p.sheet_id, marcador);
+  }
 }
 
-function selecionar(id) {
+function alturaCarrossel() {
+  const el = $("#carrossel");
+  return el ? el.offsetHeight : 140;
+}
+
+/* Enquadra os pinos visíveis respeitando o carrossel embaixo. */
+function enquadrarMapa(lista = filtrados()) {
+  if (!mapa) return;
+  const pontos = lista.filter((p) => p.lat != null && p.lng != null)
+    .map((p) => [p.lat, p.lng]);
+  if (estado.dados.work) pontos.push([estado.dados.work.lat, estado.dados.work.lng]);
+  if (!pontos.length) return;
+  mapa.fitBounds(pontos, {
+    paddingTopLeft: [28, 28],
+    paddingBottomRight: [28, alturaCarrossel() + 24],
+    maxZoom: 15,
+  });
+}
+
+/* Destaca card + pino do imóvel; opcionalmente centraliza o mapa nele
+   (deslocando o centro pra cima, pra não ficar atrás do carrossel). */
+function selecionar(id, opcoes = {}) {
   estado.selecionadoId = id;
-  const p = estado.dados.properties.find((x) => x.sheet_id === id);
-  const card = $("#card-selecionado");
-  if (!p) { card.hidden = true; return; }
+  document.querySelectorAll(".card-carrossel").forEach((c) =>
+    c.classList.toggle("selecionado", c.dataset.id === id));
+  for (const [sheetId, marcador] of marcadores) {
+    const el = marcador.getElement()?.querySelector(".pino");
+    if (el) el.classList.toggle("selecionado", sheetId === id);
+    marcador.setZIndexOffset(sheetId === id ? 900 : 0);
+  }
+  if (opcoes.moverMapa && mapa) {
+    const p = estado.dados.properties.find((x) => x.sheet_id === id);
+    if (p && p.lat != null && p.lng != null) {
+      const ponto = mapa.project([p.lat, p.lng], mapa.getZoom());
+      ponto.y += alturaCarrossel() / 2;
+      mapa.panTo(mapa.unproject(ponto, mapa.getZoom()), { animate: true });
+    }
+  }
+}
+
+function cardCarrosselHtml(p) {
+  const salvo = estado.favoritos.has(p.sheet_id);
   const foto = (p.fotos || [])[0];
-  card.innerHTML = `
+  return `<article class="card-carrossel ${p.sheet_id === estado.selecionadoId ? "selecionado" : ""}"
+      data-id="${esc(p.sheet_id)}" tabindex="0">
+    <button class="coracao ${salvo ? "salvo" : ""}" data-fav="${esc(p.sheet_id)}"
+      aria-label="${salvo ? "Remover dos salvos" : "Salvar imóvel"}">${salvo ? "♥" : "♡"}</button>
     ${foto
-      ? `<img class="foto-mini" src="${esc(foto)}" alt="" loading="lazy"
+      ? `<img class="foto-mini" src="${esc(foto)}" alt="" loading="lazy" draggable="false"
            onerror="this.outerHTML='<div class=&quot;sem-foto-mini&quot;>Sem foto do anúncio</div>'">`
       : '<div class="sem-foto-mini">Sem foto do anúncio</div>'}
-    <div>
+    <div class="card-carrossel-corpo">
       <h3>${esc(p.bairro)} · ${esc(CIDADE_LABEL[p.cidade] || p.cidade)}</h3>
-      <p>${esc(metaHtml(p))}</p>
-      <p class="preco">${esc(brl(p.aluguel) || "Preço a confirmar")}${p.aluguel != null ? "/mês" : ""}</p>
+      <p>${esc(metaHtml(p) || p.endereco || "")}</p>
+      <p class="preco">${esc(brl(p.aluguel) || "Preço a confirmar")}${p.aluguel != null ? " <small>/mês</small>" : ""}</p>
       ${selosHtml(p)}
-    </div>`;
-  card.hidden = false;
-  card.onclick = () => abrirDetalhe(id);
-  renderPinos(filtrados());
+    </div>
+  </article>`;
+}
+
+function renderCarrossel(lista, opcoes = {}) {
+  const carrossel = $("#carrossel");
+  const rolagemAnterior = carrossel.scrollLeft;
+  suprimirObserverAte = Date.now() + 700;
+  carrossel.innerHTML = lista.length
+    ? lista.map(cardCarrosselHtml).join("")
+    : '<p class="vazio" style="flex:1">Nenhum imóvel com esses filtros.</p>';
+  if (opcoes.manterRolagem) carrossel.scrollLeft = rolagemAnterior;
+  else if (estado.selecionadoId) rolarCarrosselAte(estado.selecionadoId, false);
+  // deslizar o carrossel destaca o pino e centraliza o mapa
+  if (observadorCarrossel) observadorCarrossel.disconnect();
+  observadorCarrossel = new IntersectionObserver((entradas) => {
+    if (Date.now() < suprimirObserverAte || estado.view !== "mapa") return;
+    const visivel = entradas
+      .filter((e) => e.isIntersecting)
+      .sort((a, b) => b.intersectionRatio - a.intersectionRatio)[0];
+    if (visivel && visivel.target.dataset.id !== estado.selecionadoId)
+      selecionar(visivel.target.dataset.id, { moverMapa: true });
+  }, { root: carrossel, threshold: [0.6] });
+  carrossel.querySelectorAll(".card-carrossel").forEach((c) =>
+    observadorCarrossel.observe(c));
+}
+
+function rolarCarrosselAte(id, suave = true) {
+  const carrossel = $("#carrossel");
+  const card = carrossel.querySelector(`.card-carrossel[data-id="${CSS.escape(id)}"]`);
+  if (!card) return;
+  suprimirObserverAte = Date.now() + 900;
+  const destino = card.offsetLeft - (carrossel.clientWidth - card.clientWidth) / 2;
+  carrossel.scrollTo({ left: Math.max(0, destino), behavior: suave ? "smooth" : "auto" });
 }
 
 /* ---------- detalhe ---------- */
@@ -339,7 +427,7 @@ function alternarFavorito(id) {
   try {
     localStorage.setItem("meuap:favoritos", JSON.stringify([...estado.favoritos]));
   } catch { /* segue sem persistir */ }
-  renderListas();
+  renderListas({ manterRolagem: true });
   if (estado.detalheId) {
     const p = estado.dados.properties.find((x) => x.sheet_id === estado.detalheId);
     if (p) renderDetalhe(p);
@@ -356,14 +444,17 @@ function trocarView(view) {
   document.body.classList.toggle("mapa-aberto", view === "mapa");
   if (view === "mapa") {
     initMapa();
-    setTimeout(() => {
+    requestAnimationFrame(() => {
       mapa.invalidateSize();
       const lista = filtrados();
       renderPinos(lista);
-      const pontos = lista.filter((p) => p.lat != null).map((p) => [p.lat, p.lng]);
-      if (estado.dados.work) pontos.push([estado.dados.work.lat, estado.dados.work.lng]);
-      if (pontos.length) mapa.fitBounds(pontos, { padding: [40, 40] });
-    }, 50);
+      suprimirObserverAte = Date.now() + 700;
+      if (estado.selecionadoId) {
+        selecionar(estado.selecionadoId);
+        rolarCarrosselAte(estado.selecionadoId, false);
+      }
+      enquadrarMapa(lista);
+    });
   }
 }
 
@@ -375,23 +466,65 @@ function ligarEventos() {
     estado.cidade = btn.dataset.cidade;
     document.querySelectorAll("#chips-cidade .chip").forEach((c) =>
       c.classList.toggle("ativo", c === btn));
-    renderListas();
+    renderListas({ reenquadrar: true });
   });
   $("#chips-status").addEventListener("click", (e) => {
     const btn = e.target.closest("[data-status]"); if (!btn) return;
     estado.status = btn.dataset.status;
     document.querySelectorAll("#chips-status .chip").forEach((c) =>
       c.classList.toggle("ativo", c === btn));
-    renderListas();
+    renderListas({ reenquadrar: true });
   });
+  let buscaTimer = null;
   $("#busca").addEventListener("input", (e) => {
     estado.busca = e.target.value.trim();
     renderListas();
+    clearTimeout(buscaTimer);
+    buscaTimer = setTimeout(() => {
+      if (estado.view === "mapa") enquadrarMapa();
+    }, 500);
   });
+  // carrossel: arrastar com o mouse + rodinha vertical vira rolagem lateral
+  const carrossel = $("#carrossel");
+  let arrasto = null;
+  carrossel.addEventListener("pointerdown", (e) => {
+    if (e.pointerType !== "mouse") return;
+    arrasto = { x: e.clientX, rolagem: carrossel.scrollLeft };
+    arrastouCarrossel = false;
+  });
+  carrossel.addEventListener("pointermove", (e) => {
+    if (!arrasto) return;
+    const dx = e.clientX - arrasto.x;
+    if (Math.abs(dx) > 6) {
+      arrastouCarrossel = true;
+      carrossel.classList.add("arrastando");
+      carrossel.scrollLeft = arrasto.rolagem - dx;
+    }
+  });
+  const fimArrasto = () => {
+    arrasto = null;
+    carrossel.classList.remove("arrastando");
+    setTimeout(() => { arrastouCarrossel = false; }, 50);
+  };
+  carrossel.addEventListener("pointerup", fimArrasto);
+  carrossel.addEventListener("pointercancel", fimArrasto);
+  carrossel.addEventListener("pointerleave", fimArrasto);
+  carrossel.addEventListener("wheel", (e) => {
+    if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+      e.preventDefault();
+      carrossel.scrollLeft += e.deltaY;
+    }
+  }, { passive: false });
   document.addEventListener("click", (e) => {
     const fav = e.target.closest("[data-fav]");
     if (fav) { e.stopPropagation(); alternarFavorito(fav.dataset.fav); return; }
-    const card = e.target.closest(".card[data-id]");
+    if (arrastouCarrossel) return;
+    const card = e.target.closest(".card[data-id], .card-carrossel[data-id]");
+    if (card) abrirDetalhe(card.dataset.id);
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "Enter") return;
+    const card = e.target.closest?.(".card[data-id], .card-carrossel[data-id]");
     if (card) abrirDetalhe(card.dataset.id);
   });
   document.addEventListener("keydown", (e) => {
