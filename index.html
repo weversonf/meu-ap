@@ -1,1 +1,71 @@
-<!doctype html><html lang="pt-BR"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="theme-color" content="#f3f6fb"/><link rel="preconnect" href="https://fonts.googleapis.com"/><link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet"/><title>Meu Ap · Central de imóveis</title></head><body><div id="root"></div><script type="module" src="/src/main.jsx"></script></body></html>
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Meu Ap — imóveis para alugar</title>
+<meta name="description" content="Imóveis para alugar em Fortaleza e Maracanaú acompanhados pelo Weverson.">
+<meta name="theme-color" content="#0b6e5d">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230b6e5d'/%3E%3Cpath d='M50 22 82 50h-9v28H58V60H42v18H27V50h-9z' fill='white'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css"
+  onerror="this.onerror=null;this.href='https://unpkg.com/leaflet@1.9.4/dist/leaflet.css'">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topo">
+  <div class="marca">
+    <span class="marca-icone" aria-hidden="true">⌂</span>
+    <div>
+      <h1>Meu Ap</h1>
+      <p id="resumo">Carregando imóveis…</p>
+    </div>
+  </div>
+  <label class="busca">
+    <span aria-hidden="true">⌕</span>
+    <input id="busca" type="search" placeholder="Buscar bairro, endereço…" autocomplete="off">
+  </label>
+  <div class="chips" id="chips-cidade" role="group" aria-label="Cidade">
+    <button class="chip ativo" data-cidade="todas">Todas</button>
+    <button class="chip" data-cidade="fortaleza">Fortaleza</button>
+    <button class="chip" data-cidade="maracanau">Maracanaú</button>
+  </div>
+  <div class="chips" id="chips-status" role="group" aria-label="Status">
+    <button class="chip ativo" data-status="visiveis">Em aberto</button>
+    <button class="chip" data-status="ativo">Ativos</button>
+    <button class="chip" data-status="em_analise">Em análise</button>
+    <button class="chip" data-status="verificar">Verificar</button>
+    <button class="chip" data-status="historico">Histórico</button>
+  </div>
+</header>
+
+<main>
+  <section id="view-home" class="view ativa" aria-label="Lista de imóveis">
+    <div id="lista" class="lista"></div>
+    <p id="lista-vazia" class="vazio" hidden>Nenhum imóvel com esses filtros.</p>
+  </section>
+
+  <section id="view-mapa" class="view" aria-label="Mapa de imóveis">
+    <div id="mapa"></div>
+    <p id="mapa-aviso" class="mapa-aviso" hidden></p>
+    <article id="card-selecionado" class="card-flutuante" hidden></article>
+  </section>
+
+  <section id="view-salvos" class="view" aria-label="Imóveis salvos">
+    <div id="lista-salvos" class="lista"></div>
+    <p id="salvos-vazio" class="vazio" hidden>Nenhum imóvel salvo ainda. Toque no coração de um imóvel para salvar aqui.</p>
+  </section>
+</main>
+
+<nav class="barra-inferior" aria-label="Navegação">
+  <button class="aba ativa" data-view="home"><span aria-hidden="true">⌂</span>Home</button>
+  <button class="aba" data-view="mapa"><span aria-hidden="true">◎</span>Mapa</button>
+  <button class="aba" data-view="salvos"><span aria-hidden="true">♥</span>Salvos</button>
+</nav>
+
+<div id="detalhe" class="detalhe" hidden role="dialog" aria-modal="true" aria-label="Detalhe do imóvel"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>if (!window.L) document.write('<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"><\/script>');</script>
+<script src="app.js"></script>
+</body>
+</html>
