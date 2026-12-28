@@ -1,35 +1,60 @@
-# Meu Ap 🏠
+# Meu Ap — imóveis para alugar
 
-Painel de acompanhamento de imóveis para aluguel em Fortaleza–CE.
+Site próprio do Weverson com os imóveis acompanhados em Fortaleza e Maracanaú
+(mapa, filtros, favoritos). Nasceu como espaço dentro do Muse; esta é a
+versão fora dele, rodando no GitHub + Vercel, custo zero.
 
-## Funcionalidades da primeira versão
-- Layout responsivo com lista à esquerda e mapa OpenStreetMap/Leaflet à direita.
-- Filtros por bairro, texto, orçamento e favoritos.
-- Ficha lateral deslizante com detalhes e link do anúncio.
-- **Sem fotos falsas:** mostra aviso quando não há foto verificada.
-- **Sem pins fictícios:** só mostra marcadores quando existem coordenadas explícitas.
-- Fallback visual com **dados de exemplo históricos** enquanto a API não estiver configurada.
+## Stack
 
-## Banco de dados
-A planilha mestre é [Meu Ap no Google Sheets](https://docs.google.com/spreadsheets/d/1dWHX2-sZqZlSeDKercMS7NUiRHabmg7DqB1f_fttmeY/edit). Manter somente as abas **Imóveis** e **Configurações**.
+HTML/CSS/JS puro + [Leaflet](https://leafletjs.com/) com tiles do
+OpenStreetMap (grátis, sem chave). Sem build: o que está no repo é o que
+vai ao ar. Escolhido em vez de React+Vite pelo menor custo de manutenção —
+o app é uma tela só com dados em JSON.
 
-### Integração segura (pendente)
-O endpoint `GET /api/imoveis` lê a planilha pelo Google Sheets API usando **conta de serviço**. Configurar no projeto Vercel:
-- `GOOGLE_SHEET_ID`: ID da planilha (opcional; há padrão configurado).
-- `GOOGLE_SERVICE_ACCOUNT_EMAIL`: e-mail da conta de serviço.
-- `GOOGLE_PRIVATE_KEY`: chave privada da conta de serviço (segredo, **nunca enviar ao GitHub**).
+## Dados
 
-Compartilhe a planilha com o e-mail da conta de serviço como **Leitor**. Não cole a chave privada no chat, em issues ou no repositório. Configure-a diretamente nas variáveis de ambiente da Vercel.
+- `data/imoveis.json` — imóveis exibidos no site (gerado, não editar à mão).
+- `imoveis-export.json` — export completo vindo do Muse. **Não vai pro Git**
+  (está no `.gitignore`): contém contato/telefone de anunciantes.
+- Para atualizar: substituir `imoveis-export.json` pelo export novo e rodar
 
-**Atenção à privacidade:** a rota pública devolve somente campos explicitamente autorizados no código. Não devolve contatos nem endereços completos. Para acesso privado e edição bidirecional, será necessário acrescentar autenticação e autorização no backend. **A edição no painel ainda não está habilitada**; por enquanto edite diretamente no Google Sheets.
+  ```bash
+  python3 scripts/gerar-dados.py
+  ```
 
-## Desenvolvimento
-O front-end é `index.html` e pode ser aberto diretamente no navegador no modo de exemplo. Para a API, execute `npm install` e use Vercel para desenvolvimento/deploy. O GitHub armazena código, mas não hospeda a API automaticamente.
+  O script exclui do JSON do site os imóveis `excluido` e o campo `contato`
+  (o site é acessível por link; telefone de anunciante não fica público).
+  Depois é só commitar e dar push — a Vercel republica sozinha.
 
-## Estado
-- Interface inicial: implementada.
-- Integração com Google Sheets: código de leitura preparado, credenciais/deploy pendentes.
-- Escrita no Sheets e autenticação: pendentes.
-- Publicação: pendente.
-- Fotos dos anúncios e coordenadas: não verificadas.
-- A lista de demonstração é **parcial** e não substitui os registros da planilha.
+- Favoritos marcados no site ficam no `localStorage` do navegador
+  (`meuap:favoritos`), sem conta nem banco.
+
+## Regras de negócio (não quebrar)
+
+- Preço em destaque é **só o aluguel**. Condomínio/IPTU/extras aparecem
+  separados no detalhe. Gasolina/deslocamento nunca somados.
+- Água+luz inclusas só com texto explícito no anúncio → selo e primeiro na
+  lista. Só água inclusa é selo parcial. Não informado nunca vira confirmado.
+- Padrão esconde `historico` (e `excluido` nem entra no JSON).
+- Pino ★ Cordeiro é o trabalho (Grupo Cordeiro, Passaré).
+
+## Rodar local
+
+```bash
+python3 -m http.server 8000
+# abrir http://localhost:8000
+```
+
+(Precisa de servidor por causa do `fetch` do JSON; abrir o arquivo direto
+não funciona.)
+
+## Próximos passos
+
+1. **Busca automática alimentando o site** — as rodadas de busca de AP
+   (12h/20h) hoje alimentam o espaço no Muse; migrar para gerar um novo
+   `imoveis-export.json` + commit neste repo (ou direto no banco, item 2).
+2. **Supabase** — trocar `data/imoveis.json` por tabela no Supabase free
+   quando favoritos precisarem sincronizar entre aparelhos. O ponto de
+   troca é `carregarDados()` em `app.js`; a UI não muda.
+3. Login simples se um dia o link for compartilhado e os dados precisarem
+   de proteção.
